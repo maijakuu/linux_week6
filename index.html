@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Week 6: Docker, DNS and HTTPS</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 2rem 1rem;
+      background: #cfeef8;
+      color: #24333a;
+      font-family: monospace;
+      font-size: 1rem;
+      line-height: 1.55;
+    }
+    .page {
+      max-width: 760px;
+      margin: 0 auto;
+      padding: 2rem;
+      background: #fff;
+      border-radius: 12px;
+    }
+    h1 { margin-top: 0; }
+    h2 { font-size: 1.25rem; }
+    a { color: #075d83; }
+    nav {
+      display: flex;
+      flex-wrap: wrap;
+      gap: .5rem 1.25rem;
+      margin: 1.5rem 0;
+    }
+    section {
+      border-top: 1px solid #cddfe5;
+      padding: .5rem 0 1rem;
+    }
+    pre {
+      padding: 1rem;
+      background: #edf7fa;
+      overflow-x: auto;
+      font-size: .9rem;
+    }
+    code { overflow-wrap: anywhere; }
+    figure { margin: 1.5rem 0; }
+    figure img {
+      display: block;
+      width: 100%;
+      height: auto;
+      border-radius: 6px;
+    }
+    figcaption, .hint {
+      color: #536970;
+      font-size: .9rem;
+    }
+    figcaption { margin-top: .6rem; }
+    .note {
+      padding: .8rem 1rem;
+      background: #edf7fa;
+      border-left: 3px solid #075d83;
+    }
+    :focus-visible {
+      outline: 2px solid #075d83;
+      outline-offset: 4px;
+    }
+    @media (max-width: 520px) {
+      body { padding: 1rem .5rem; }
+      .page { padding: 1.25rem; }
+      h1 { font-size: 1.6rem; }
+    }
+  </style>
+</head>
+<body>
+<main class="page">
+  <h1>Week 6: Docker, DNS and HTTPS</h1>
+  <p>This task adds a containerized search engine, a DNS name,
+    HTTPS and two virtual websites to the existing Linux server.</p>
+  <p class="hint">Documented on 1 December 2026.</p>
+
+  <nav aria-label="Project links">
+    <a href="https://srv033.dyn.oulu.net/">HTTPS homepage</a>
+    <a href="http://95-217-237-75.sslip.io/">HTTP website</a>
+    <a href="/salainenhakukone/">SearXNG search</a>
+    <a href="/viikko5/documentation">Week 5 documentation</a>
+  </nav>
+
+  <section>
+    <h2>Docker and SearXNG</h2>
+    <p>Docker was already installed and running on Server A for
+      earlier assignments. The existing installation was reused.</p>
+    <p>The official SearXNG Compose template was downloaded into
+      <code>~/week6/searxng</code>. It runs the image
+      <code>docker.io/searxng/searxng:latest</code> and a supporting
+      Valkey service.</p>
+    <p>The environment file contains:</p>
+    <pre><code>SEARXNG_HOST=127.0.0.1
+SEARXNG_PORT=8888</code></pre>
+    <p>Ports 8080 and 8081 were already used by earlier applications.
+      Port 8888 was selected for SearXNG. Docker publishes this port
+      on loopback, and Nginx provides public access.</p>
+    <pre><code>sudo docker compose up -d
+sudo docker compose ps
+sudo docker compose stats</code></pre>
+
+    <figure>
+      <a href="assets/Docker_compose_ps.png">
+        <img src="assets/Docker_compose_ps.png"
+          width="1084" height="136"
+          alt="Docker Compose ps showing SearXNG and Valkey running,
+               with SearXNG published on 127.0.0.1:8888.">
+      </a>
+      <figcaption>Container status: both services are running.
+        Click the screenshot to view it at full size.</figcaption>
+    </figure>
+
+    <figure>
+      <a href="assets/Docker_compose_stats.png">
+        <img src="assets/Docker_compose_stats.png"
+          width="1014" height="90"
+          alt="Docker resource usage showing SearXNG using 91 MiB
+               and Valkey using 3.883 MiB of memory.">
+      </a>
+      <figcaption>Resource usage at capture time: SearXNG used
+        91 MiB and Valkey used 3.883 MiB of memory.
+        Both showed 0.19% CPU. These are snapshot measurements.</figcaption>
+    </figure>
+
+    <p>The screenshots use the Compose variants of Docker's
+      container listing and resource-monitoring commands.</p>
+  </section>
+
+  <section>
+    <h2>Reverse proxy to the search container</h2>
+    <p>The required IP-based address is
+      <a href="http://95.217.237.75/salainenhakukone">http://95.217.237.75/salainenhakukone</a>.
+      Nginx redirects it to the trailing-slash URL and forwards
+      requests to SearXNG on port 8888.</p>
+    <pre><code>location = /salainenhakukone {
+    return 302 /salainenhakukone/;
+}
+
+location ^~ /salainenhakukone/ {
+    proxy_pass http://127.0.0.1:8888;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Script-Name /salainenhakukone;
+}</code></pre>
+    <p>The <code>X-Script-Name</code> header tells SearXNG its URL
+      prefix so that links work under this path.</p>
+    <p>A local HTTP check returned 200, and the search page and
+      searches were tested through Nginx in the browser.</p>
+  </section>
+
+  <section>
+    <h2>DNS name</h2>
+    <p>The hostname <code>srv033.dyn.oulu.net</code> was marked
+      reserved in the course list. Its A record was updated through
+      Hurricane Electric to point to <code>95.217.237.75</code>.</p>
+    <pre><code>curl -4 --user 'srv033.dyn.oulu.net' --write-out '\n' \
+  'https://dyn.dns.he.net/nic/update?hostname=srv033.dyn.oulu.net&amp;myip=95.217.237.75'</code></pre>
+    <p>The command prompts for the DNS update password.
+      Credentials are omitted from this documentation.</p>
+    <pre><code>getent ahostsv4 srv033.dyn.oulu.net</code></pre>
+    <p>The lookup returned <code>95.217.237.75</code>.</p>
+  </section>
+
+  <section>
+    <h2>Wildcard certificate and HTTPS</h2>
+    <p>The course wildcard certificate archive contained
+      <code>dyn.oulu.net.pem</code> and
+      <code>dyn.oulu.net.key</code>. The certificate covers
+      <code>*.dyn.oulu.net</code>, including this server's hostname.</p>
+    <p>The certificate was inspected using:</p>
+    <pre><code>openssl x509 -in ~/week6/tls/certs/dyn.oulu.net.pem \
+  -noout -subject -issuer -dates -ext subjectAltName</code></pre>
+    <p>Both files were installed under
+      <code>/etc/nginx/ssl/dyn.oulu.net/</code>, owned by root with
+      mode <code>0600</code>. The directory has mode
+      <code>0700</code>.</p>
+    <p>The existing Nginx server block includes:</p>
+    <pre><code>listen 80;
+listen 95.217.237.75:443 ssl;
+server_name 95.217.237.75 srv033.dyn.oulu.net;
+
+ssl_certificate /etc/nginx/ssl/dyn.oulu.net/dyn.oulu.net.pem;
+ssl_certificate_key /etc/nginx/ssl/dyn.oulu.net/dyn.oulu.net.key;
+
+root /var/www/viikko1/public;
+index index.html;</code></pre>
+    <p>The firewall was configured to allow HTTPS:</p>
+    <pre><code>sudo ufw allow 443/tcp</code></pre>
+    <p>Initially, Nginx could not bind to
+      <code>0.0.0.0:443</code> because Tailscale already used port
+      443 on its own interface. Binding Nginx specifically to the
+      public IP resolved the conflict.</p>
+    <pre><code>sudo nginx -t
+sudo systemctl reload nginx
+sudo ss -ltnp 'sport = :443'</code></pre>
+    <p>The listener check confirmed Nginx on the public IP.
+      The HTTPS hostname opened the Week 1 homepage.</p>
+  </section>
+
+  <section>
+    <h2>Two virtual websites</h2>
+    <p>Both virtual hosts run in the same Nginx installation on
+      the same Linux server. Nginx selects the website by hostname.</p>
+    <ul>
+      <li><strong>HTTPS website:</strong>
+        <code>srv033.dyn.oulu.net</code><br>
+        Document root: <code>/var/www/viikko1/public</code><br>
+        Content: the original Week 1 homepage.</li>
+      <li><strong>HTTP website:</strong>
+        <code>95-217-237-75.sslip.io</code><br>
+        Document root: <code>/var/www/viikko6-http</code><br>
+        Content: a separate Week 6 virtual-host page.</li>
+    </ul>
+    <p>The HTTP virtual host is configured as:</p>
+    <pre><code>server {
+    listen 80;
+    server_name 95-217-237-75.sslip.io;
+
+    root /var/www/viikko6-http;
+    index index.html;
+
+    location / {
+        try_files $uri $uri/ =404;
+    }
+}</code></pre>
+    <p>Its configuration is stored in
+      <code>/etc/nginx/sites-available/viikko6-http</code> and
+      enabled through a symlink in
+      <code>/etc/nginx/sites-enabled/</code>.</p>
+    <p>Browser checks showed different pages for the two hostnames,
+      using different document roots.</p>
+    <p class="note">This project uses a non-CSC server.
+      The hostname <code>95-217-237-75.sslip.io</code> substitutes
+      for CSC's supplied hostname.</p>
+  </section>
+
+  <section>
+    <h2>References</h2>
+    <ul>
+      <li><a href="https://docs.searxng.org/admin/installation-docker.html">
+        SearXNG container installation</a></li>
+      <li><a href="https://docs.searxng.org/admin/installation-nginx.html">
+        SearXNG with Nginx</a></li>
+      <li><a href="https://dns.he.net/docs.html">
+        Hurricane Electric dynamic DNS</a></li>
+      <li><a href="https://nginx.org/en/docs/http/configuring_https_servers.html">
+        Nginx HTTPS configuration</a></li>
+      <li><a href="https://sslip.io/">sslip.io DNS service</a></li>
+    </ul>
+  </section>
+</main>
+</body>
+</html>
